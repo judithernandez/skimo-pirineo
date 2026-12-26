@@ -86,12 +86,13 @@ function dangerMax(b) { const rs = ratings(b); return rs.length ? Math.max(...rs
 function dangerDesc(b) {
   const rs = ratings(b); if (!rs.length) return 'Sin nivel publicado';
   const seen = new Set(), out = [];
-  for (const r of rs) {
+  for (const r of [...rs].sort((a, b) => DV[b.mainValue] - DV[a.mainValue])) {
     const lo = bound(r.elevation?.lowerBound), hi = bound(r.elevation?.upperBound), v = DV[r.mainValue];
-    const t = lo != null ? `por encima de ${n0(lo)} m` : hi != null ? `por debajo de ${n0(hi)} m` : 'a todas las alturas';
+    const as = r.aspects?.length && r.aspects.length < 8 ? ' en caras ' + r.aspects.map(a => ASPES[a] || a).join(', ') : '';
+    const t = (lo != null ? `por encima de ${n0(lo)} m` : hi != null ? `por debajo de ${n0(hi)} m` : as ? '' : 'a todas las alturas') + as;
     const per = r.validTimePeriod === 'earlier' ? ' (mañana)' : r.validTimePeriod === 'later' ? ' (tarde)' : '';
     const k = v + t + per; if (seen.has(k)) continue; seen.add(k);
-    out.push(`${v ? v : 'sin nieve'} ${t}${per}`);
+    out.push(`${v ? 'Riesgo ' + v : 'Sin nieve'} ${t.trim()}${per}`);
   }
   return out.join(' · ');
 }
@@ -281,15 +282,31 @@ function problemas(b, filtro) {
   if (!ps.length) return '<p class="mut sm">El boletín no detalla problemas de aludes.</p>';
   return ps.map(p => { const P = PROB[p.problemType] || [p.problemType, '']; const d = DV[p.dangerRating?.mainValue] ?? dangerMax(b) ?? 2;
     const ext = [p.snowpackStability && ({ poor: 'estabilidad mala', very_poor: 'estabilidad muy mala', fair: 'estabilidad regular', good: 'estabilidad buena' }[p.snowpackStability] || p.snowpackStability), p.frequency && ({ few: 'pocos puntos', some: 'algunos puntos', many: 'muchos puntos', none: 'ningún punto' }[p.frequency] || p.frequency), p.avalancheSize && `tamaño ${p.avalancheSize}`].filter(Boolean).join(' · ');
-    return `<div class="prob">${rosa(p.aspects, DCOL[d] || '#ff9900')}<div><b>${esc(P[0])}</b> <span class="tag">${esc(bandaAlt(p.elevation))}</span>${p.validTimePeriod === 'later' ? '<span class="tag">por la tarde</span>' : ''}<p class="sm" style="margin:4px 0">${esc(P[1])}</p>${ext ? `<p class="sm mut" style="margin:0">${esc(ext)}</p>` : ''}${p.comment ? `<p class="sm txt" style="margin:4px 0 0">${esc(clean(p.comment))}</p>` : ''}</div></div>`; }).join('');
+    return `<div class="prob">${rosa(p.aspects, DCOL[d] || '#ff9900')}<div><b>${esc(P[0])}</b> <span class="tag">${esc(bandaAlt(p.elevation))}</span>${p.validTimePeriod === 'later' ? '<span class="tag">por la tarde</span>' : ''}<p class="sm" style="margin:4px 0">${esc(P[1])}</p>${ext ? `<p class="sm mut" style="margin:0">${esc(ext)}</p>` : ''}${p.comment ? txtTr(clean(p.comment), LANG[String(b.lang || '').slice(0, 2)]) : ''}</div></div>`; }).join('');
 }
+// Traducción automática al castellano (servicio público de Google Translate); si falla, enlace
+const TRC = new Map();
+async function traduce(t) {
+  if (TRC.has(t)) return TRC.get(t);
+  const trozos = []; let cur = ''; for (const p of t.split(/(?<=[.!?\n])\s+/)) { if ((cur + ' ' + p).length > 1400) { trozos.push(cur); cur = p; } else cur = cur ? cur + ' ' + p : p; } if (cur) trozos.push(cur);
+  const out = [];
+  for (const c of trozos) { const j = await getJSON('https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=es&dt=t&q=' + encodeURIComponent(c)); out.push(j[0].map(x => x[0]).join('')); }
+  const r = out.join(' '); TRC.set(t, r); return r;
+}
+async function traduceTodo() {
+  for (const el of document.querySelectorAll('[data-orig]:not([data-hecho])')) {
+    el.dataset.hecho = 1;
+    try { const t = await traduce(el.dataset.orig); el.textContent = t; const n = el.nextElementSibling; if (n?.classList.contains('trn')) n.hidden = false; }
+    catch { const n = el.nextElementSibling; if (n?.classList.contains('trn')) { n.hidden = false; n.innerHTML = `No se ha podido traducir. <a href="https://translate.google.com/?sl=auto&tl=es&op=translate&text=${encodeURIComponent(el.dataset.orig.slice(0, 4000))}" target="_blank" rel="noopener">Abrir en el traductor</a>`; } }
+  }
+}
+const txtTr = (t, lg) => lg && lg !== 'castellano' ? `<p class="txt" data-orig="${esc(t)}">${esc(t)}</p><p class="sm mut trn" hidden>Traducido automáticamente del ${esc(lg)}.</p>` : `<p class="txt">${esc(t)}</p>`;
 function textos(b) {
   if (!b) return '';
   const L = [['En resumen', b.highlights], ['Actividad de aludes', b.avalancheActivity?.highlights + '\n' + (b.avalancheActivity?.comment || '')], ['Estructura del manto (el porqué)', b.snowpackStructure?.comment], ['Consejos', b.travelAdvisory?.comment], ['Meteo según el boletín', b.weatherForecast?.comment], ['Tendencia', (b.tendency || []).map(t => (t.highlights || '') + ' ' + (t.comment || '')).join('\n')]]
     .map(([t, v]) => [t, clean(String(v ?? '').replace(/^undefined/, ''))]).filter(x => x[1]);
   const lg = LANG[String(b.lang || '').slice(0, 2)];
-  const all = L.map(x => x[0] + ':\n' + x[1]).join('\n\n');
-  return `${lg && lg !== 'castellano' ? `<p class="sm mut">Texto original en ${lg}. <a href="https://translate.google.com/?sl=auto&tl=es&op=translate&text=${encodeURIComponent(all.slice(0, 4500))}" target="_blank" rel="noopener">Traducir</a></p>` : ''}${L.map(([t, v], i) => `<details ${i < 3 ? 'open' : ''}><summary>${esc(t)}</summary><p class="txt">${esc(v)}</p></details>`).join('')}`;
+  return L.map(([t, v], i) => `<details ${i < 3 ? 'open' : ''}><summary>${esc(t)}</summary>${txtTr(v, lg)}</details>`).join('');
 }
 function tablaWx(w, e) {
   const i0 = Math.max(0, hoyIdx(w) - 4), ds = w.days.slice(i0, i0 + 11), hoy = S.dates[S.day];
@@ -379,7 +396,8 @@ function render() {
   else B.innerHTML = guia();
   if (S.tab === 'donde' && !S.rank) calcRanking();
   if (S.tab === 'ruta') perfil();
-  if (S.tab === 'zonas' && S.zona) wxZona();
+  if (S.tab === 'zonas' && S.zona) { wxZona(); traduceTodo(); }
+  if (S.tab === 'punto' || S.tab === 'ruta') traduceTodo();
   if (S.tab === 'punto' && S.point) wxPunto();
 }
 function listaZonas() {
@@ -388,7 +406,7 @@ function listaZonas() {
   if (!ok) return `<p>No se han podido cargar los boletines${navigator.onLine ? '' : ' (sin conexión)'}.</p><p class="mut sm">Consulta los oficiales en la Guía.</p>`;
   return `<h2>Riesgo de aludes · ${esc(fdia(S.dates[S.day]))}</h2><p class="sm mut">Toca una zona para ver el porqué, los problemas por orientación y altura, y la previsión.</p><div class="list">${zs.map(({ z, d }) => {
     const b = zonaB(z.rids[0]), ps = [...new Set(z.rids.flatMap(r => (zonaB(r)?.avalancheProblems || []).map(p => PROB[p.problemType]?.[0]).filter(Boolean)))];
-    return `<button class="item" data-z="${esc(z.id)}"><span class="k k${d ?? 0}">${d == null ? '?' : d === 0 ? '–' : d}</span><span><b>${esc(z.nombre)}</b><span class="mut">${esc(ps.slice(0, 2).join(', ') || (d === 0 ? 'Sin nieve suficiente' : b ? dangerDesc(b) : 'Sin boletín'))}</span></span><span class="r">${b ? esc(dangerDesc(b).split(' · ')[0]) : ''}</span></button>`; }).join('')}</div>`;
+    return `<button class="item" data-z="${esc(z.id)}"><span class="k k${d ?? 0}">${d == null ? '?' : d === 0 ? '–' : d}</span><span><b>${esc(z.nombre)}</b><span class="mut">${esc(d === 0 ? 'Sin nieve suficiente' : b ? dangerDesc(b) : 'Sin boletín')}</span>${ps.length ? `<span class="mut" style="display:block">${esc(ps.slice(0, 2).join(', '))}</span>` : ''}</span></button>`; }).join('')}</div>`;
 }
 function abreZona(id) { S.zona = id; tab('zonas'); const z = ZN[id]; map.flyTo({ center: z.c, zoom: 9.3, pitch: S.d3 ? 50 : 0, duration: 1200 }); hoja('mid'); }
 function vistaZona(id) {
@@ -591,7 +609,7 @@ function guia() {
   <details><summary>Boletines oficiales</summary><p class="sm"><a href="https://meteofrance.com/meteo-montagne/pyrenees/risques-avalanche" target="_blank" rel="noopener">Météo-France (vertiente norte)</a><br><a href="https://aludes.aragon.es/" target="_blank" rel="noopener">Centro de Aludes de Aragón</a><br><a href="https://bpa.icgc.cat/" target="_blank" rel="noopener">ICGC (Catalunya)</a><br><a href="https://lauegi.report/" target="_blank" rel="noopener">Lauegi (Val d'Aran)</a><br><a href="https://www.meteo.ad/estatneu" target="_blank" rel="noopener">Andorra</a></p></details>
   <details><summary>De dónde salen los datos</summary><p class="sm">Boletines: servicio de boletines europeo EAWS, que reúne los de Météo-France, Aragón, ICGC, Lauegi y Andorra (se actualizan cada tarde para el día siguiente). Previsión, nieve caída, cota del 0 °C y espesor modelado: Open-Meteo. Relieve y pendientes: modelo digital Terrarium (AWS Open Data). Mapa: OpenTopoMap, satélite Esri. Límites de zonas: micro-regiones oficiales EAWS.</p></details>
   <details><summary>Instalar en el móvil</summary><p class="sm">Android (Chrome): menú ⋮ → «Instalar aplicación» o «Añadir a pantalla de inicio». iPhone (Safari): botón compartir → «Añadir a pantalla de inicio». Funciona sin conexión con los últimos datos y mapas que hayas visto.</p></details>
-  <p class="sm mut" style="margin-top:12px">Versión 1.0 · Herramienta de ayuda a la planificación. No sustituye al boletín oficial, a la formación en nivología ni al criterio en el terreno.</p>`;
+  <p class="sm mut" style="margin-top:12px">Versión 1.2 · Herramienta de ayuda a la planificación. No sustituye al boletín oficial, a la formación en nivología ni al criterio en el terreno.</p>`;
 }
 
 /* ---------- eventos ---------- */
@@ -643,5 +661,9 @@ addEventListener('online', chips); addEventListener('offline', chips);
   await loadDay(0); pintaZonas(); render();
   if (now.getHours() >= 17) loadDay(1);
 })();
-if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  const habia = !!navigator.serviceWorker.controller; let ya = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (habia && !ya) { ya = true; location.reload(); } });
+  navigator.serviceWorker.register('sw.js').then(r => r.update()).catch(() => { });
+}
 }
