@@ -1,0 +1,137 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Skimo Pirineo</title>
+<meta name="description" content="Planificador de esquí de montaña en el Pirineo: boletines de aludes en directo, previsión, pendientes y análisis por tramos de rutas GPX en 3D.">
+<meta name="theme-color" content="#0d1b2e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<link rel="stylesheet" href="maplibre-gl.css">
+<style>
+:root{--bg:#0d1b2e;--bg2:#13263f;--bg3:#1c3352;--ink:#eef4fb;--mut:#9fb3cc;--line:#2a4466;--acc:#4fc3f7;--r1:#ccff66;--r2:#ffff00;--r3:#ff9900;--r4:#ff0000;--r5:#3b0a0a;--ok:#39b66a;--warn:#ffb020;--bad:#ff4d4d;
+--sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px)}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;background:var(--bg);color:var(--ink);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow:hidden}
+button,select,input{font:inherit;color:inherit}
+button{cursor:pointer}
+a{color:var(--acc)}
+h2{font-size:20px;margin:0 0 8px;line-height:1.15}
+h3{font-size:16px;margin:14px 0 6px}
+p{margin:0 0 8px}
+.mut{color:var(--mut)}.sm{font-size:13px}
+#map{position:absolute;inset:0}
+/* barra superior */
+#top{position:absolute;left:0;right:0;top:0;padding:calc(var(--sat) + 8px) 10px 8px;display:flex;gap:8px;align-items:center;background:linear-gradient(#0d1b2ef2,#0d1b2e00);pointer-events:none;z-index:3}
+#top>*{pointer-events:auto}
+#brand{font-weight:800;letter-spacing:.2px;font-size:17px;margin-right:auto;text-shadow:0 1px 4px #000}
+.pill{display:flex;background:var(--bg2);border:1px solid var(--line);border-radius:22px;overflow:hidden}
+.pill button{border:0;background:none;padding:8px 12px;min-height:40px;font-weight:600;font-size:14px}
+.pill button[aria-pressed=true]{background:var(--acc);color:#04203a}
+.ib{width:42px;height:42px;border-radius:50%;border:1px solid var(--line);background:var(--bg2);display:grid;place-items:center;font-weight:700}
+#estado{position:absolute;top:calc(var(--sat) + 60px);left:10px;right:10px;z-index:3;display:flex;flex-wrap:wrap;gap:6px;pointer-events:none}
+.chip{pointer-events:auto;background:#0d1b2ecc;border:1px solid var(--line);border-radius:14px;padding:3px 10px;font-size:12.5px;color:var(--mut)}
+.chip.err{color:#ffd0d0;border-color:#7a2b2b}
+/* capas */
+#capas{position:absolute;right:10px;top:calc(var(--sat) + 96px);z-index:4;background:var(--bg2);border:1px solid var(--line);border-radius:14px;padding:10px 12px;width:230px;display:none}
+#capas.on{display:block}
+#capas label{display:flex;gap:10px;align-items:center;min-height:36px}
+#capas input{width:20px;height:20px;accent-color:var(--acc)}
+.leyp{display:flex;gap:4px;align-items:center;font-size:12px;color:var(--mut);margin-top:4px;flex-wrap:wrap}
+.leyp i{width:16px;height:10px;display:inline-block;border-radius:2px}
+/* panel inferior */
+#sheet{position:absolute;left:0;right:0;bottom:0;z-index:5;background:var(--bg);border-top:1px solid var(--line);border-radius:18px 18px 0 0;box-shadow:0 -6px 24px #0008;display:flex;flex-direction:column;height:46vh;transition:height .25s;padding-bottom:var(--sab)}
+#sheet.max{height:88vh}#sheet.min{height:118px}
+#grip{height:22px;display:grid;place-items:center;cursor:ns-resize;flex:none;touch-action:none}
+#grip::after{content:"";width:44px;height:5px;border-radius:3px;background:var(--line)}
+#tabs{display:flex;gap:4px;padding:0 10px 8px;flex:none}
+#tabs button{flex:1;border:0;background:var(--bg2);border-radius:10px;padding:9px 4px;font-weight:700;font-size:13.5px;color:var(--mut);min-height:42px}
+#tabs button[aria-selected=true]{background:var(--acc);color:#04203a}
+#body{overflow-y:auto;padding:4px 14px 24px;flex:1;overscroll-behavior:contain}
+@media(min-width:900px){#sheet{left:auto;right:12px;bottom:12px;top:calc(var(--sat) + 96px);width:430px;height:auto!important;border-radius:16px;border:1px solid var(--line)}#grip{display:none}#capas{right:454px}}
+/* componentes */
+.k{display:inline-grid;place-items:center;min-width:28px;height:28px;padding:0 6px;border-radius:6px;font-weight:800;color:#111;flex:none}
+.k1{background:var(--r1)}.k2{background:var(--r2)}.k3{background:var(--r3)}.k4{background:var(--r4);color:#fff}.k5{background:repeating-linear-gradient(45deg,#ff0000 0 6px,#111 6px 12px);color:#fff}.k0{background:#5b6b80;color:#fff}
+.row{display:flex;gap:10px;align-items:center}
+.list{display:grid;gap:6px}
+.item{display:flex;gap:10px;align-items:center;width:100%;text-align:left;background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:9px 11px;min-height:52px}
+.item b{display:block;font-size:15px}.item span.mut{font-size:12.5px}
+.item .r{margin-left:auto;text-align:right;font-size:12.5px;color:var(--mut);flex:none}
+.card{background:var(--bg2);border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin:8px 0}
+.card.sel{outline:2px solid var(--acc)}
+.prob{display:flex;gap:10px;align-items:flex-start;padding:8px 0;border-top:1px solid var(--line)}
+.prob:first-child{border-top:0}
+.prob svg{flex:none}
+.btn{border:1px solid var(--line);background:var(--bg3);border-radius:10px;padding:9px 14px;font-weight:700;min-height:44px}
+.btn.pri{background:var(--acc);color:#04203a;border-color:var(--acc)}
+.btns{display:flex;gap:8px;flex-wrap:wrap;margin:8px 0}
+.grid4{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:8px 0}
+.grid4 div{background:var(--bg2);border-radius:10px;padding:7px 8px}
+.grid4 b{display:block;font-size:17px;white-space:nowrap}.grid4 span{font-size:11.5px;color:var(--mut)}
+.v{border-radius:12px;padding:10px 12px;margin:8px 0;font-weight:600}
+.v.ok{background:#173d2a;border:1px solid var(--ok)}.v.warn{background:#3d3115;border:1px solid var(--warn)}.v.bad{background:#401a1a;border:1px solid var(--bad)}.v.na{background:var(--bg2);border:1px solid var(--line)}
+.tag{display:inline-block;font-size:11.5px;font-weight:700;padding:1px 7px;border-radius:8px;background:var(--bg3);color:var(--mut);margin:2px 4px 2px 0}
+.tag.ok{background:#173d2a;color:#8fe3b0}.tag.warn{background:#3d3115;color:#ffd27a}.tag.bad{background:#401a1a;color:#ffb3b3}
+.txt{white-space:pre-line;font-size:14px}
+details{border-top:1px solid var(--line);padding:4px 0}
+summary{cursor:pointer;font-weight:700;padding:8px 0;min-height:40px}
+.file{display:grid;place-items:center;border:2px dashed var(--line);border-radius:12px;padding:16px;text-align:center;font-weight:700;cursor:pointer;min-height:80px}
+.file input{position:absolute;opacity:0;width:1px;height:1px}
+.fx{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{padding:5px 6px;text-align:center;border-bottom:1px solid var(--line);white-space:nowrap}
+th{color:var(--mut);font-weight:600}
+td:first-child,th:first-child{text-align:left;position:sticky;left:0;background:var(--bg)}
+svg text{fill:var(--ink);font-family:system-ui,sans-serif}
+.zmk{width:30px;height:30px;border-radius:7px;display:grid;place-items:center;font-weight:900;font-size:15px;color:#111;border:2px solid #0d1b2e;box-shadow:0 1px 4px #0009;cursor:pointer}
+.tmk{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;font-weight:800;font-size:12px;color:#111;border:2px solid #fff;box-shadow:0 1px 4px #000a;cursor:pointer}
+#toast{position:absolute;left:50%;transform:translateX(-50%);bottom:calc(48vh + 10px);z-index:9;background:#000d;padding:8px 14px;border-radius:16px;font-size:13.5px;display:none;max-width:90vw}
+.maplibregl-ctrl-group{background:var(--bg2)!important}.maplibregl-ctrl-group button span{filter:invert(1)}
+.maplibregl-ctrl-attrib{font-size:10px}
+.maplibregl-popup-content{background:var(--bg2);color:var(--ink);border-radius:10px;padding:8px 10px}
+.maplibregl-popup-tip{border-top-color:var(--bg2)!important}
+</style>
+</head>
+<body>
+<div id="map" role="application" aria-label="Mapa"></div>
+
+<div id="top">
+  <div id="brand">Skimo Pirineo</div>
+  <div class="pill" role="group" aria-label="Día del boletín">
+    <button id="dHoy" aria-pressed="true">Hoy</button><button id="dMan" aria-pressed="false">Mañana</button>
+  </div>
+  <button class="ib" id="b3d" aria-pressed="true" title="Vista 3D">3D</button>
+  <button class="ib" id="bCapas" aria-expanded="false" title="Capas" aria-label="Capas">≡</button>
+</div>
+<div id="estado"></div>
+
+<div id="capas" role="dialog" aria-label="Capas del mapa">
+  <label><input type="radio" name="base" value="topo" checked> Mapa topográfico</label>
+  <label><input type="radio" name="base" value="sat"> Satélite</label>
+  <hr style="border-color:var(--line)">
+  <label><input type="checkbox" id="cZonas" checked> Riesgo de aludes por zona</label>
+  <label><input type="checkbox" id="cPend"> Pendientes del terreno</label>
+  <div class="leyp"><i style="background:#f6e30a"></i>30–35° <i style="background:#f59a0c"></i>35–40° <i style="background:#e5321b"></i>40–45° <i style="background:#9c27b0"></i>&gt;45°</div>
+  <label><input type="checkbox" id="cSombra" checked> Relieve sombreado</label>
+</div>
+
+<div id="sheet" class="">
+  <div id="grip" aria-hidden="true"></div>
+  <div id="tabs" role="tablist">
+    <button role="tab" data-t="zonas" aria-selected="true">Zonas</button>
+    <button role="tab" data-t="ruta" aria-selected="false">Ruta</button>
+    <button role="tab" data-t="punto" aria-selected="false">Punto</button>
+    <button role="tab" data-t="info" aria-selected="false">Guía</button>
+  </div>
+  <div id="body"><p class="mut">Cargando boletines…</p></div>
+</div>
+<div id="toast" role="status"></div>
+
+<script src="maplibre-gl.js"></script>
+<script src="zonas.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
