@@ -1,5 +1,5 @@
 // Skimo Pirineo: funciona sin conexión con lo último que hayas visto
-const V = 'skimo-v1';
+const V = 'skimo-v2';
 const SHELL = ['./', 'index.html', 'app.js', 'zonas.js', 'maplibre-gl.js', 'maplibre-gl.css', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png'];
 const TILES = /tile\.opentopomap\.org|arcgisonline\.com|elevation-tiles-prod/;
 const DATA = /static\.avalanche\.report|api\.open-meteo\.com/;

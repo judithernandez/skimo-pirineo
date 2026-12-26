@@ -45,7 +45,7 @@ const LANG = { fr: 'francés', ca: 'catalán', es: 'castellano', en: 'inglés', 
 // Método de reducción elemental (Munter): pendiente máxima recomendada según nivel
 const LIM = { 1: 45, 2: 40, 3: 35, 4: 30, 5: 0 };
 
-const S = { day: 0, B: [{}, {}], dates: [], load: [{}, {}], route: null, T: [], sel: null, tab: 'zonas', zona: null, point: null, wx: {}, d3: true };
+const S = { day: 0, B: [{}, {}], dates: [], load: [{}, {}], route: null, T: [], sel: null, tab: 'donde', zona: null, di: 0, rank: null, point: null, wx: {}, d3: true };
 const store = { get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); return true; } catch { return false; } } };
 
 function toast(t, ms = 3000) { const e = $('toast'); e.textContent = t; e.style.display = 'block'; clearTimeout(toast.t); toast.t = setTimeout(() => e.style.display = 'none', ms); }
@@ -116,7 +116,7 @@ for (const f of ZONAS.features) {
 }
 for (const z of Object.values(ZN)) { const xs = z.pts.map(p => p[0]), ys = z.pts.map(p => p[1]); z.c = [(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2]; delete z.pts; }
 const zonaDe = rid => ZN[FEAT[rid]?.properties.zona];
-function zonaMax(z) { let m = null; for (const r of z.rids) { const d = dangerMax(zonaB(r)); if (d != null) m = Math.max(m ?? 0, d); } return m; }
+function zonaMax(z, day = S.day) { let m = null; for (const r of z.rids) { const d = dangerMax(S.B[day][r]); if (d != null) m = Math.max(m ?? 0, d); } return m; }
 function hav(a, b) { const s = Math.sin((b[1] - a[1]) * RAD / 2) ** 2 + Math.cos(a[1] * RAD) * Math.cos(b[1] * RAD) * Math.sin((b[0] - a[0]) * RAD / 2) ** 2; return 12742000 * Math.asin(Math.sqrt(s)); }
 
 /* ---------- relieve (DEM Terrarium) ---------- */
@@ -225,9 +225,10 @@ function pintaZonas() {
   zmk.forEach(m => m.remove()); zmk = [];
   if (!$('cZonas').checked) return;
   for (const z of Object.values(ZN)) {
-    const d = zonaMax(z), el = document.createElement('div');
-    el.className = 'zmk'; el.style.background = d == null ? '#7d8ea3' : DCOL[d]; if (d >= 4) el.style.color = '#fff';
-    el.textContent = d == null ? '?' : d === 0 ? '–' : d; el.title = z.nombre; el.setAttribute('role', 'button'); el.setAttribute('aria-label', z.nombre + ': ' + (d == null ? 'sin datos' : DN[d]));
+    const d = zonaMax(z), el = document.createElement('div'), rk = S.tab === 'donde' && S.rank ? S.rank.find(x => x.z.id === z.id) : null;
+    el.className = 'zmk';
+    if (rk) { el.style.background = TCOL[rk.tier]; el.style.color = rk.tier === 'bueno' ? '#04203a' : '#111'; el.textContent = rk.pos || '×'; if (rk.pos && rk.pos <= 3) { el.style.width = el.style.height = '36px'; el.style.fontSize = '17px'; } }
+    else { el.style.background = d == null ? '#7d8ea3' : DCOL[d]; if (d >= 4) el.style.color = '#fff'; el.textContent = d == null ? '?' : d === 0 ? '–' : d; } el.title = z.nombre; el.setAttribute('role', 'button'); el.setAttribute('aria-label', z.nombre + ': ' + (d == null ? 'sin datos' : DN[d]));
     el.onclick = ev => { ev.stopPropagation(); abreZona(z.id); };
     zmk.push(new maplibregl.Marker({ element: el }).setLngLat(z.c).addTo(map));
   }
@@ -304,15 +305,79 @@ function tablaWx(w, e) {
   return svg + `<div class="fx"><table><thead><tr><th>Día</th><th>Cielo</th><th>Nieve cm</th><th>Cota 0 °C</th><th>T° mín/máx</th><th>Rachas</th><th>Espesor*</th></tr></thead><tbody>${rows}</tbody></table></div><p class="sm mut">Temperaturas a ${n0(e)} m. *Espesor de nieve del modelo en su celda (≈${n0(w.gel)} m de media), orientativo. Fuente: Open-Meteo.</p>`;
 }
 
+
+/* ---------- dónde ir: ranking de zonas ---------- */
+// Horas de coche aproximadas desde Begues hasta el acceso habitual de cada zona
+const VIAJE = { cer: 2.2, ter: 2.1, per: 2, cad: 1.9, pre: 1.6, cap: 2.8, orl: 3.1, ari: 3.2, and: 3, pal: 3, rib: 3.3, ara: 3.8, cou: 4, luc: 4.2, ben: 3.8, bie: 4.3, ord: 4.7, aur: 4.6, big: 5, ten: 5, aro: 5.4, asp: 5.6, pba: 6.2 };
+const TCOL = { bueno: '#39b66a', posible: '#ffb020', malo: '#ff4d4d', no: '#7d8ea3' };
+const TTXT = { bueno: 'Buena opción', posible: 'Posible', malo: 'No compensa', no: 'Descartada' };
+const fdias = () => Array.from({ length: 7 }, (_, i) => ymd(addDays(new Date(), i)));
+const horas = h => Math.floor(h) + ' h' + (h % 1 ? ' ' + pad(Math.round((h % 1) * 60)) : '');
+async function calcRanking() {
+  const zs = Object.values(ZN), di = S.di, fecha = fdias()[di];
+  if (di >= 1 && !Object.keys(S.B[1]).length) await loadDay(1);
+  const bd = di === 0 ? 0 : (Object.keys(S.B[1]).length ? 1 : 0);
+  let W; try { W = await prevision(zs.map(z => ({ lon: z.c[0], lat: z.c[1], e: 2200 }))); } catch { S.rank = []; if (S.tab === 'donde') $('body').innerHTML = '<p>No se ha podido cargar la previsión. Comprueba la conexión.</p>'; return; }
+  const R = zs.map((z, k) => {
+    const w = W[k], i = w.days.findIndex(d => d.t === fecha), d = w.days[i] || {}, dz = zonaMax(z, bd);
+    const n7 = w.days.slice(Math.max(0, i - 7), i).reduce((a, x) => a + x.sn, 0), n3 = w.days.slice(Math.max(0, i - 3), i).reduce((a, x) => a + x.sn, 0);
+    const g3 = Math.max(0, ...w.days.slice(Math.max(0, i - 3), i).map(x => x.g || 0)), sd = d.sd ?? w.days[Math.min(i, w.days.length - 1)]?.sd ?? null, h = VIAJE[z.id] ?? 4;
+    const pros = [], contras = []; let p = 0, tier;
+    // riesgo (35)
+    if (dz === 0) { tier = 'no'; contras.push('El boletín dice que no hay nieve suficiente'); }
+    else if (dz >= 4) { tier = 'no'; contras.push(`Riesgo ${dz}: evitar el terreno de aludes`); }
+    else { const pr = dz == null ? 12 : [0, 35, 26, 8][dz]; p += pr; if (dz === 1) pros.push('Riesgo 1, el más bajo'); else if (dz === 2) pros.push('Riesgo 2'); else if (dz === 3) contras.push('Riesgo 3: solo terreno poco inclinado'); else contras.push('Sin boletín con nivel'); }
+    // cantidad de nieve (30)
+    const cm = sd == null ? null : sd * 100;
+    if (cm != null) { if (cm < 15) { contras.push(`Poca nieve (${n0(cm)} cm en el modelo): piedras`); if (tier !== 'no') tier = 'malo'; } else { p += Math.min(30, cm / 100 * 30); if (cm >= 60) pros.push(`Buena base: ~${n0(cm)} cm`); } }
+    // calidad (15)
+    if (n3 >= 10 && g3 < 50) { p += 15; pros.push(`${n0(n3)} cm nuevos con poco viento: polvo`); }
+    else if (n3 >= 10) { p += 6; contras.push(`Nieve nueva muy venteada (rachas ${n0(g3)} km/h)`); }
+    else if (n7 >= 10) { p += 9; pros.push(`${n0(n7)} cm nuevos esta semana`); }
+    else if (d.tx > 1 && d.tn < -1) { p += 7; contras.push('Sin nieve nueva: costra dura por la mañana'); }
+    else p += 5;
+    // tiempo del día (15)
+    const wc = d.wc ?? 3, mal = wc >= 51 || (d.g || 0) >= 60;
+    if (mal) contras.push(`${[71, 73, 75, 77, 85, 86].includes(wc) ? 'Nevando ese día: poca visibilidad' : wc >= 95 ? 'Tormenta' : wc >= 51 ? 'Lluvia o llovizna ese día' : 'Viento fuerte'}${(d.g || 0) >= 60 ? ` (rachas de ${n0(d.g)} km/h)` : ''}`);
+    else { p += wc <= 1 ? 15 : wc <= 2 ? 12 : wc === 3 ? 7 : 4; if (wc <= 2 && (d.g || 0) < 40) pros.push(`${WMO[wc]}, viento flojo`); }
+    // distancia (5)
+    p += h <= 2.5 ? 5 : h <= 3.5 ? 3 : h <= 4.5 ? 1 : 0;
+    if (h <= 2.5) pros.push(`Cerca: ${horas(h)} en coche`); else if (h > 4.5) contras.push(`Lejos: ${horas(h)} en coche`);
+    if (!tier) tier = p >= 62 ? 'bueno' : p >= 42 ? 'posible' : 'malo';
+    return { z, p: Math.round(p), tier, dz, cm, n3, n7, d, h, pros, contras, bd };
+  });
+  const orden = { bueno: 0, posible: 1, malo: 2, no: 3 };
+  R.sort((a, b) => orden[a.tier] - orden[b.tier] || b.p - a.p);
+  R.forEach((r, i) => r.pos = r.tier === 'no' ? 0 : i + 1);
+  S.rank = R; S.rankDi = di; pintaZonas(); if (S.tab === 'donde') render();
+}
+function vistaDonde() {
+  const F = fdias(), dias = `<div class="pill" role="group" aria-label="Día" style="overflow-x:auto;margin:4px 0 10px">${F.map((f, i) => `<button data-di="${i}" aria-pressed="${S.di === i}">${i === 0 ? 'Hoy' : i === 1 ? 'Mañana' : esc(fdia(f))}</button>`).join('')}</div>`;
+  if (!S.rank || S.rankDi !== S.di) return `<h2>¿Dónde ir?</h2>${dias}<p class="mut">Comparando zonas…</p>`;
+  const R = S.rank, top = R.filter(r => r.tier === 'bueno' || r.tier === 'posible').slice(0, 3), bd = R[0]?.bd;
+  const aviso = S.di > 1 ? `<p class="sm" style="color:#ffd27a">El boletín de ese día aún no existe: uso el de ${bd === 1 ? 'mañana' : 'hoy'} como orientación. Vuelve a mirarlo la víspera.</p>` : '';
+  const fila = (r, big) => `<button class="item" data-z="${esc(r.z.id)}" style="${big ? 'border-color:' + TCOL[r.tier] + ';border-width:2px' : ''}">
+    <span class="k" style="background:${TCOL[r.tier]};color:#04203a;min-width:32px;height:32px">${r.pos || '×'}</span>
+    <span style="flex:1"><b>${esc(r.z.nombre)}</b><span class="mut">Riesgo ${r.dz == null ? '?' : r.dz === 0 ? '–' : r.dz} · ${r.cm == null ? 'nieve ?' : '~' + n0(r.cm) + ' cm'}${r.n7 >= 1 ? ' (+' + n0(r.n7) + ' nuevos)' : ''} · ${esc(WMO[r.d.wc] || '')} · ${horas(r.h)}</span>
+    ${big ? `${r.pros.map(t => `<span class="sm" style="display:block;color:#8fe3b0">✓ ${esc(t)}</span>`).join('')}${r.contras.map(t => `<span class="sm" style="display:block;color:#ffb3b3">✗ ${esc(t)}</span>`).join('')}` : ''}</span>
+    <span class="r"><span class="tag ${r.tier === 'bueno' ? 'ok' : r.tier === 'posible' ? 'warn' : 'bad'}">${TTXT[r.tier]}</span></span></button>`;
+  return `<h2>¿Dónde ir?</h2>${dias}${aviso}
+  ${top.length ? `<p class="sm mut">Las mejores opciones para el ${esc(fdia(F[S.di]))}:</p><div class="list">${top.map(r => fila(r, true)).join('')}</div>` : `<div class="v bad">Ninguna zona compensa ese día. Prueba otro día.</div>`}
+  <details><summary>Todas las zonas (${R.length})</summary><div class="list">${R.map(r => fila(r, false)).join('')}</div></details>
+  <details><summary>Cómo las ordeno</summary><p class="sm">Puntúo cada zona de 0 a 100: riesgo de aludes (35), cantidad de nieve (30), calidad de la nieve nueva (15), tiempo ese día (15) y distancia desde Begues (5). Descarto las zonas con riesgo 4-5 o sin nieve según el boletín. Nieve y tiempo: modelo Open-Meteo en el centro de cada zona a 2.200 m; el espesor es el de la celda del modelo, orientativo. Horas de coche aproximadas.</p></details>`;
+}
+
 /* ---------- panel ---------- */
-function tab(t) { S.tab = t; for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', b.dataset.t === t); render(); }
+function tab(t) { const prev = S.tab; S.tab = t; if ((prev === 'donde') !== (t === 'donde')) pintaZonas(); for (const b of document.querySelectorAll('#tabs button')) b.setAttribute('aria-selected', b.dataset.t === t); render(); }
 function render() {
   chips();
   const B = $('body');
-  if (S.tab === 'zonas') B.innerHTML = S.zona ? vistaZona(S.zona) : listaZonas();
+  if (S.tab === 'donde') B.innerHTML = vistaDonde();
+  else if (S.tab === 'zonas') B.innerHTML = S.zona ? vistaZona(S.zona) : listaZonas();
   else if (S.tab === 'ruta') B.innerHTML = vistaRuta();
   else if (S.tab === 'punto') B.innerHTML = vistaPunto();
   else B.innerHTML = guia();
+  if (S.tab === 'donde' && !S.rank) calcRanking();
   if (S.tab === 'ruta') perfil();
   if (S.tab === 'zonas' && S.zona) wxZona();
   if (S.tab === 'punto' && S.point) wxPunto();
@@ -532,6 +597,7 @@ function guia() {
 /* ---------- eventos ---------- */
 document.getElementById('tabs').addEventListener('click', e => { const b = e.target.closest('button[data-t]'); if (b) { if (b.dataset.t === 'zonas' && S.tab === 'zonas') S.zona = null; tab(b.dataset.t); } });
 $('body').addEventListener('click', async e => {
+  const dd = e.target.closest('[data-di]'); if (dd) { S.di = +dd.dataset.di; S.rank = null; setDay(Math.min(S.di, 1), true); return; }
   const z = e.target.closest('[data-z]'); if (z) { e.preventDefault(); abreZona(z.dataset.z); return; }
   const tr = e.target.closest('[data-tr]'); if (tr) { selTramo(+tr.dataset.tr, true); return; }
   if (e.target.id === 'volver') { S.zona = null; render(); return; }
@@ -552,11 +618,12 @@ for (const r of document.querySelectorAll('input[name=base]')) r.onchange = () =
 $('cPend').onchange = e => { map.setLayoutProperty('slope', 'visibility', e.target.checked ? 'visible' : 'none'); if (e.target.checked && map.getZoom() < 11) toast('Acércate para ver las pendientes (zoom 11+)'); };
 $('cSombra').onchange = e => map.setLayoutProperty('hs', 'visibility', e.target.checked ? 'visible' : 'none');
 $('cZonas').onchange = e => { for (const l of ['zf', 'zl']) map.setLayoutProperty(l, 'visibility', e.target.checked ? 'visible' : 'none'); pintaZonas(); };
-async function setDay(i) {
+async function setDay(i, keepDi) {
+  if (!keepDi) S.di = i;
   S.day = i; $('dHoy').setAttribute('aria-pressed', i === 0); $('dMan').setAttribute('aria-pressed', i === 1);
   if (!S.B[i] || !Object.keys(S.B[i]).length) { $('body').innerHTML = '<p class="mut">Cargando boletines…</p>'; await loadDay(i); }
   if (i === 1 && !Object.keys(S.B[1]).length) toast('El boletín de mañana se publica hacia las 17:00');
-  pintaZonas(); if (S.route) { await evalua(); dibujaRuta(false); } render();
+  S.rank = null; pintaZonas(); if (S.route) { await evalua(); dibujaRuta(false); } render();
 }
 $('dHoy').onclick = () => setDay(0); $('dMan').onclick = () => setDay(1);
 // hoja inferior: tocar el asa cambia de tamaño; arrastrar también
